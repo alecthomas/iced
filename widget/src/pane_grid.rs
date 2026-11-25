@@ -83,7 +83,7 @@ pub use title_bar::TitleBar;
 use crate::container;
 use crate::core::layout;
 use crate::core::mouse;
-use crate::core::overlay::{self, Group};
+use crate::core::overlay;
 use crate::core::renderer;
 use crate::core::touch;
 use crate::core::widget;
@@ -517,10 +517,11 @@ where
         &mut self,
         tree: &mut Tree,
         layout: Layout<'_>,
+        viewport: &Rectangle,
         renderer: &Renderer,
         operation: &mut dyn widget::Operation,
     ) {
-        operation.container(None, layout.bounds());
+        operation.container(None, layout.bounds(), viewport);
         operation.traverse(&mut |operation| {
             self.panes
                 .iter_mut()
@@ -533,7 +534,7 @@ where
                         .is_none_or(|maximized| **pane == maximized)
                 })
                 .for_each(|(((_, content), state), layout)| {
-                    content.operate(state, layout, renderer, operation);
+                    content.operate(state, layout, viewport, renderer, operation);
                 });
         });
     }
@@ -931,7 +932,8 @@ where
         renderer: &Renderer,
         viewport: &Rectangle,
         translation: Vector,
-    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        window: Size,
+    ) -> Vec<overlay::Element<'b, Message, Theme, Renderer>> {
         let Memory { action, .. } = tree.state.downcast_ref();
         let picked_pane = action.picked_pane();
         let projection_constraints = picked_pane.map(|_| self.constraints());
@@ -943,16 +945,16 @@ where
             .zip(&mut self.contents)
             .zip(&mut tree.children)
             .zip(layout.children())
-            .filter_map(|(((pane, content), tree), layout)| {
+            .flat_map(|(((pane, content), tree), layout)| {
                 if self
                     .internal
                     .maximized()
                     .is_some_and(|maximized| maximized != pane)
                 {
-                    return None;
+                    return Vec::new();
                 }
 
-                content.overlay(tree, layout, renderer, viewport, translation)
+                content.overlay(tree, layout, renderer, viewport, translation, window)
             })
             .collect::<Vec<_>>();
 
@@ -970,7 +972,7 @@ where
             })));
         }
 
-        (!children.is_empty()).then(|| Group::with_children(children).overlay())
+        children
     }
 }
 
@@ -995,18 +997,11 @@ where
     Theme: Catalog,
     Renderer: core::Renderer,
 {
-    fn layout(&mut self, _renderer: &Renderer, _bounds: Size) -> layout::Node {
-        let bounds = self.layout.bounds() + self.translation;
-
-        layout::Node::new(bounds.size()).move_to(bounds.position())
-    }
-
     fn draw(
         &self,
         renderer: &mut Renderer,
         theme: &Theme,
         _defaults: &renderer::Style,
-        _layout: Layout<'_>,
         cursor: mouse::Cursor,
     ) {
         let Some(cursor_position) = cursor.position() else {

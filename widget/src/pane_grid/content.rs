@@ -192,7 +192,7 @@ where
         limits: &layout::Limits,
     ) -> layout::Node {
         if let Some(title_bar) = &mut self.title_bar {
-            let max_size = limits.max();
+            let max_size = limits.max;
 
             let title_bar_layout = title_bar.layout(
                 &mut tree.children[1],
@@ -229,6 +229,7 @@ where
         &mut self,
         tree: &mut Tree,
         layout: Layout<'_>,
+        viewport: &Rectangle,
         renderer: &Renderer,
         operation: &mut dyn widget::Operation,
     ) {
@@ -238,6 +239,7 @@ where
             title_bar.operate(
                 &mut tree.children[1],
                 children.next().unwrap(),
+                viewport,
                 renderer,
                 operation,
             );
@@ -247,9 +249,13 @@ where
             layout
         };
 
-        self.body
-            .as_widget_mut()
-            .operate(&mut tree.children[0], body_layout, renderer, operation);
+        self.body.as_widget_mut().operate(
+            &mut tree.children[0],
+            body_layout,
+            viewport,
+            renderer,
+            operation,
+        );
     }
 
     pub(crate) fn update(
@@ -394,31 +400,43 @@ where
         renderer: &Renderer,
         viewport: &Rectangle,
         translation: Vector,
-    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        window: Size,
+    ) -> Vec<overlay::Element<'b, Message, Theme, Renderer>> {
         if let Some(title_bar) = self.title_bar.as_mut() {
             let mut children = layout.children();
-            let title_bar_layout = children.next()?;
+            let Some(title_bar_layout) = children.next() else {
+                return Vec::new();
+            };
+            let body_layout = children.next();
 
             let mut states = tree.children.iter_mut();
             let body_state = states.next().unwrap();
             let title_bar_state = states.next().unwrap();
 
-            match title_bar.overlay(
+            let title_bar_overlays = title_bar.overlay(
                 title_bar_state,
                 title_bar_layout,
                 renderer,
                 viewport,
                 translation,
-            ) {
-                Some(overlay) => Some(overlay),
-                None => self.body.as_widget_mut().overlay(
+                window,
+            );
+
+            let body_overlays = body_layout.map(|body_layout| {
+                self.body.as_widget_mut().overlay(
                     body_state,
-                    children.next()?,
+                    body_layout,
                     renderer,
                     viewport,
                     translation,
-                ),
-            }
+                    window,
+                )
+            });
+
+            title_bar_overlays
+                .into_iter()
+                .chain(body_overlays.into_iter().flatten())
+                .collect()
         } else {
             self.body.as_widget_mut().overlay(
                 &mut tree.children[0],
@@ -426,6 +444,7 @@ where
                 renderer,
                 viewport,
                 translation,
+                window,
             )
         }
     }
