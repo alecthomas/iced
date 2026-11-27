@@ -33,7 +33,7 @@ pub struct Settings {
 
     /// The default line height of text.
     ///
-    /// By default, it is `LineHeight::Relative(1.375)`.
+    /// By default, it is `LineHeight::Relative(1.3)`.
     pub line_height: text::LineHeight,
 
     /// Whether certain widgets should be rendered using metrics hinting.

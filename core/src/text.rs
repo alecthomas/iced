@@ -242,9 +242,11 @@ impl LineHeight {
     }
 }
 
+// Fork: keeps the pre-0.15 1.3; upstream's 1.375 targets 16px text, and
+// Cult of Diff's smaller agent and Markdown text reads too loose with it.
 impl Default for LineHeight {
     fn default() -> Self {
-        Self::Relative(1.375)
+        Self::Relative(1.3)
     }
 }
 
