@@ -9,7 +9,7 @@ use crate::core::shell;
 use crate::core::widget;
 use crate::core::widget::tree::{self, Tree};
 use crate::core::window;
-use crate::core::{self, Element, Event, Length, Point, Rectangle, Shell, Size, Vector, Widget};
+use crate::core::{Element, Event, Length, Rectangle, Shell, Size, Vector, Widget};
 
 use std::cell::{Cell, RefCell};
 
@@ -58,7 +58,7 @@ pub trait Component<'a, Message, Theme = crate::Theme, Renderer = crate::Rendere
 
     /// Produces the widgets of the [`Component`], which may trigger an [`Event`](Component::Event)
     /// on user interaction.
-    fn view(&self, state: &Self::State) -> Element<'a, Self::Event, Theme, Renderer>;
+    fn view(&self, state: &Self::State) -> impl crate::Widget<Self::Event, Theme, Renderer> + 'a;
 
     /// Listens to a runtime [`Event`] and performs an [`Action`] as a result.
     ///
@@ -100,7 +100,7 @@ pub trait Component<'a, Message, Theme = crate::Theme, Renderer = crate::Rendere
     /// By default, it does nothing.
     fn operate(
         &self,
-        _state: &Self::State,
+        _state: &mut Self::State,
         _bounds: Rectangle,
         _operation: &mut dyn widget::Operation,
     ) {
@@ -111,22 +111,21 @@ pub trait Component<'a, Message, Theme = crate::Theme, Renderer = crate::Rendere
 /// embedded in any application.
 pub fn component<'a, C, Message, Theme, Renderer>(
     component: C,
-) -> Element<'a, Message, Theme, Renderer>
+) -> impl Widget<Message, Theme, Renderer> + 'a
 where
     C: Component<'a, Message, Theme, Renderer> + 'a,
     C::State: 'static,
     Message: 'a,
     Theme: 'a,
-    Renderer: core::Renderer + 'a,
+    Renderer: 'a,
 {
-    Element::new(Instance {
+    Instance {
         component,
-        view: crate::space().into(),
+        view: crate::space()._boxed(),
         limits: layout::Limits::new(Size::ZERO, Size::INFINITE),
-        layout: layout::Node::new(Size::ZERO),
         is_outdated: Cell::new(true),
         has_overlay: false,
-    })
+    }
 }
 
 struct Instance<'a, C, Message, Theme, Renderer>
@@ -136,7 +135,6 @@ where
     component: C,
     view: Element<'a, C::Event, Theme, Renderer>,
     limits: layout::Limits,
-    layout: layout::Node,
     is_outdated: Cell<bool>,
     has_overlay: bool,
 }
@@ -146,11 +144,15 @@ struct Internal<State, Event> {
     events: shell::Bus<Event>,
 }
 
+impl<'a, C, Message, Theme, Renderer> widget::Meta for Instance<'a, C, Message, Theme, Renderer> where
+    C: Component<'a, Message, Theme, Renderer> + 'a
+{
+}
+
 impl<'a, C, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
     for Instance<'a, C, Message, Theme, Renderer>
 where
     C: Component<'a, Message, Theme, Renderer> + 'a,
-    Renderer: core::Renderer,
 {
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<RefCell<Internal<C::State, C::Event>>>()
@@ -172,41 +174,34 @@ where
         self.component.diff(&mut internal.state);
 
         if self.is_outdated.get() {
-            self.view = self.component.view(&internal.state);
+            self.view = self.component.view(&internal.state)._boxed();
             drop(internal);
 
             tree.diff_children(std::slice::from_mut(&mut self.view));
 
             self.is_outdated.set(false);
+            self.limits = layout::Limits::new(Size::ZERO, Size::INFINITE);
         }
     }
 
     fn size(&self) -> Size<Length> {
-        self.view.as_widget().size()
+        self.view.size()
     }
 
-    fn layout(
-        &mut self,
-        tree: &mut Tree,
-        renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
+    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) {
         if &self.limits != limits {
             self.limits = *limits;
-            self.layout = self
-                .view
-                .as_widget_mut()
-                .layout(&mut tree.children[0], renderer, limits);
+            self.view.layout(&mut tree.children[0], renderer, limits);
         }
 
-        layout::Node::new(self.layout.size())
+        tree.size = tree.children[0].size;
     }
 
     fn update(
         &mut self,
         tree: &mut Tree,
         event: &Event,
-        layout: Layout<'_>,
+        layout: Layout,
         cursor: mouse::Cursor,
         renderer: &Renderer,
         shell: &mut Shell<'_, Message>,
@@ -233,13 +228,15 @@ where
             let _ = internal.events.push(event);
         }
 
+        let mut invalidation = shell::Invalidation::None;
+
         if !shell.is_event_captured() {
             let mut local_shell = shell.local(&mut internal.events);
 
-            self.view.as_widget_mut().update(
+            self.view.update(
                 &mut tree.children[0],
                 event,
-                Layout::with_offset(layout.position() - Point::ORIGIN, &self.layout),
+                layout,
                 cursor,
                 renderer,
                 &mut local_shell,
@@ -250,13 +247,14 @@ where
                 shell.capture_event();
             }
 
-            shell.invalidate(local_shell.invalidation());
             shell.request_redraw_at(local_shell.redraw_request());
             shell.request_input_method(local_shell.input_method());
             shell.clipboard_mut().merge(local_shell.clipboard_mut());
+
+            invalidation = local_shell.invalidation();
         }
 
-        if internal.events.is_empty() {
+        if internal.events.is_empty() && matches!(invalidation, shell::Invalidation::None) {
             return;
         }
 
@@ -268,33 +266,34 @@ where
             }
         }
 
-        let previous_sizing = self.view.as_widget().size();
+        let previous_sizing = self.view.size();
 
-        self.view = self.component.view(state);
+        self.view = self.component.view(state)._boxed();
         drop(internal);
 
         tree.diff_children(std::slice::from_mut(&mut self.view));
 
-        let previous_size = self.layout.size();
-        self.layout =
-            self.view
-                .as_widget_mut()
-                .layout(&mut tree.children[0], renderer, &self.limits);
+        let previous_size = tree.size;
 
-        let new_sizing = self.view.as_widget().size();
+        self.view
+            .layout(&mut tree.children[0], renderer, &self.limits);
+
+        tree.size = tree.children[0].size;
+
+        let new_sizing = self.view.size();
 
         // We must invalidate application layout in 2 instances:
         //
         // 1. The size hint of the component changes. Other widgets
         //    may change layout behavior.
         //
-        // 2. The size hint of the component is `Shrink` for any axis
+        // 2. The size hint of the component is not fluid for any axis
         //    and the component has changed size. The new size may
         //    push other widgets around.
         if new_sizing != previous_sizing {
             shell.invalidate_widgets();
-        } else if (new_sizing.width == Length::Shrink || new_sizing.height == Length::Shrink)
-            && previous_size != self.layout.size()
+        } else if (new_sizing.width.fill_factor() == 0 || new_sizing.height.fill_factor() == 0)
+            && previous_size != tree.size
         {
             shell.invalidate_layout();
         } else {
@@ -311,10 +310,10 @@ where
 
             let mut local_shell = shell.local(&mut internal.events);
 
-            self.view.as_widget_mut().update(
+            self.view.update(
                 &mut tree.children[0],
                 event,
-                Layout::with_offset(layout.position() - Point::ORIGIN, &self.layout),
+                layout,
                 cursor,
                 renderer,
                 &mut local_shell,
@@ -335,16 +334,16 @@ where
         renderer: &mut Renderer,
         theme: &Theme,
         style: &renderer::Style,
-        layout: Layout<'_>,
+        layout: Layout,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        self.view.as_widget().draw(
+        self.view.draw(
             &tree.children[0],
             renderer,
             theme,
             style,
-            Layout::with_offset(layout.position() - Point::ORIGIN, &self.layout),
+            layout,
             cursor,
             viewport,
         );
@@ -353,7 +352,7 @@ where
     fn mouse_interaction(
         &self,
         tree: &Tree,
-        layout: Layout<'_>,
+        layout: Layout,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         renderer: &Renderer,
@@ -369,52 +368,44 @@ where
             return interaction;
         }
 
-        self.view.as_widget().mouse_interaction(
-            &tree.children[0],
-            Layout::with_offset(layout.position() - Point::ORIGIN, &self.layout),
-            cursor,
-            viewport,
-            renderer,
-        )
+        self.view
+            .mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer)
     }
 
     fn operate(
         &mut self,
         tree: &mut Tree,
-        layout: Layout<'_>,
+        layout: Layout,
         viewport: &Rectangle,
         renderer: &Renderer,
         operation: &mut dyn widget::Operation,
     ) {
-        let internal = tree
-            .state
-            .downcast_ref::<RefCell<Internal<C::State, C::Event>>>()
-            .borrow();
+        {
+            let internal = tree
+                .state
+                .downcast_mut::<RefCell<Internal<C::State, C::Event>>>()
+                .get_mut();
 
-        self.component
-            .operate(&internal.state, layout.bounds(), operation);
+            self.component
+                .operate(&mut internal.state, layout.bounds(), operation);
+        }
 
-        self.view.as_widget_mut().operate(
-            &mut tree.children[0],
-            Layout::with_offset(layout.position() - Point::ORIGIN, &self.layout),
-            viewport,
-            renderer,
-            operation,
-        );
+        self.view
+            .operate(&mut tree.children[0], layout, viewport, renderer, operation);
     }
 
     fn overlay<'b>(
         &'b mut self,
         tree: &'b mut Tree,
-        layout: Layout<'b>,
+        layout: Layout,
         renderer: &Renderer,
         viewport: &Rectangle,
         translation: Vector,
         window: Size,
     ) -> Vec<overlay::Element<'b, Message, Theme, Renderer>> {
-        let overlays = self.view.as_widget_mut().overlay(
+        let overlays = self.view.overlay(
             &mut tree.children[0],
-            Layout::with_offset(layout.position() - Point::ORIGIN, &self.layout),
+            layout,
             renderer,
             viewport,
             translation,
@@ -455,7 +446,6 @@ impl<'a, 'b, C, Message, Theme, Renderer> overlay::Overlay<Message, Theme, Rende
     for Overlay<'a, 'b, C, Message, Theme, Renderer>
 where
     C: Component<'a, Message, Theme, Renderer>,
-    Renderer: core::Renderer,
 {
     fn update(
         &mut self,
@@ -494,7 +484,7 @@ where
 
         self.is_outdated.set(true);
 
-        shell.invalidate_layout();
+        shell.invalidate_layout_with(shell::Diff::Perform);
         shell.request_redraw();
     }
 

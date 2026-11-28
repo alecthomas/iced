@@ -2,21 +2,21 @@
 //!
 //! # Example
 //! ```no_run
-//! # mod iced { pub mod widget { pub use iced_widget::*; } }
+//! # mod iced { pub mod widget { pub use iced_widget::*; } pub use iced_widget::Renderer; pub use iced_widget::core::*; }
+//! # use iced::widget::Widget;
 //! # pub type State = ();
-//! # pub type Element<'a, Message> = iced_widget::core::Element<'a, Message, iced_widget::Theme, iced_widget::Renderer>;
 //! use iced::widget::{column, scrollable, space};
 //!
 //! enum Message {
 //!     // ...
 //! }
 //!
-//! fn view(state: &State) -> Element<'_, Message> {
+//! fn view(state: &State) -> impl Widget<Message> {
 //!     scrollable(column![
 //!         "Scroll me!",
 //!         space().height(3000),
 //!         "You did it!",
-//!     ]).into()
+//!     ])
 //! }
 //! ```
 use crate::container;
@@ -35,8 +35,8 @@ use crate::core::widget::operation::{self, Animation, Operation};
 use crate::core::widget::tree::{self, Tree};
 use crate::core::window;
 use crate::core::{
-    self, Background, Color, Element, Event, InputMethod, Layout, Length, Padding, Pixels, Point,
-    Rectangle, Shadow, Shell, Size, Theme, Vector, Widget,
+    self, Background, Color, Event, InputMethod, Layout, Length, Padding, Pixels, Point, Rectangle,
+    Shadow, Shell, Size, Theme, Vector, Widget,
 };
 use crate::scroll_latch;
 
@@ -47,21 +47,21 @@ pub use operation::scrollable::{AbsoluteOffset, RelativeOffset};
 ///
 /// # Example
 /// ```no_run
-/// # mod iced { pub mod widget { pub use iced_widget::*; } }
+/// # mod iced { pub mod widget { pub use iced_widget::*; } pub use iced_widget::Renderer; pub use iced_widget::core::*; }
+/// # use iced::widget::Widget;
 /// # pub type State = ();
-/// # pub type Element<'a, Message> = iced_widget::core::Element<'a, Message, iced_widget::Theme, iced_widget::Renderer>;
 /// use iced::widget::{column, scrollable, space};
 ///
 /// enum Message {
 ///     // ...
 /// }
 ///
-/// fn view(state: &State) -> Element<'_, Message> {
+/// fn view(state: &State) -> impl Widget<Message> {
 ///     scrollable(column![
 ///         "Scroll me!",
 ///         space().height(3000),
 ///         "You did it!",
-///     ]).into()
+///     ])
 /// }
 /// ```
 ///
@@ -81,10 +81,9 @@ pub use operation::scrollable::{AbsoluteOffset, RelativeOffset};
 ///
 /// With [`Self::click_to_scroll`] enabled, the behavior of the rail press
 /// and the `Shift`-click is inverted.
-pub struct Scrollable<'a, Message, Theme = crate::Theme, Renderer = crate::Renderer>
+pub struct Scrollable<'a, Message, W = crate::Element<'a, Message>, Theme = crate::Theme>
 where
     Theme: Catalog,
-    Renderer: core::Renderer,
 {
     id: Option<widget::Id>,
     width: Length,
@@ -93,26 +92,22 @@ where
     auto_scroll: bool,
     smooth_scroll: bool,
     click_to_scroll: bool,
-    content: Element<'a, Message, Theme, Renderer>,
+    content: W,
     on_scroll: Option<Box<dyn Fn(Scroll) -> Action<Message> + 'a>>,
     class: Theme::Class<'a>,
 }
 
-impl<'a, Message, Theme, Renderer> Scrollable<'a, Message, Theme, Renderer>
+impl<'a, Message, W, Theme> Scrollable<'a, Message, W, Theme>
 where
     Theme: Catalog,
-    Renderer: text::Renderer,
 {
     /// Creates a new vertical [`Scrollable`].
-    pub fn new(content: impl Into<Element<'a, Message, Theme, Renderer>>) -> Self {
+    pub fn new(content: W) -> Self {
         Self::with_direction(content, Direction::default())
     }
 
     /// Creates a new [`Scrollable`] with the given [`Direction`].
-    pub fn with_direction(
-        content: impl Into<Element<'a, Message, Theme, Renderer>>,
-        direction: impl Into<Direction>,
-    ) -> Self {
+    pub fn with_direction(content: W, direction: impl Into<Direction>) -> Self {
         Scrollable {
             id: None,
             width: Length::Fit,
@@ -121,7 +116,7 @@ where
             auto_scroll: false,
             smooth_scroll: true,
             click_to_scroll: false,
-            content: content.into(),
+            content,
             on_scroll: None,
             class: Theme::default(),
         }
@@ -473,11 +468,14 @@ pub enum Anchor {
     End,
 }
 
-impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer>
-    for Scrollable<'_, Message, Theme, Renderer>
+impl<Message, W, Theme> widget::Meta for Scrollable<'_, Message, W, Theme> where Theme: Catalog {}
+
+impl<Message, W, Theme, Renderer> Widget<Message, Theme, Renderer>
+    for Scrollable<'_, Message, W, Theme>
 where
     Theme: Catalog,
     Renderer: text::Renderer,
+    W: Widget<Message, Theme, Renderer>,
 {
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<State>()
@@ -499,7 +497,7 @@ where
             };
         }
 
-        let size = self.content.as_widget().size();
+        let size = self.content.size();
 
         self.width = self.width.stack(size.width);
         self.height = self.height.stack(size.height);
@@ -512,17 +510,13 @@ where
         }
     }
 
-    fn layout(
-        &mut self,
-        tree: &mut Tree,
-        renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        let mut layout = |right_padding, bottom_padding| {
+    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) {
+        let mut layout = |tree: &mut Tree, right_padding: f32, bottom_padding: f32| {
             let is_horizontal = self.direction.horizontal().is_some();
             let is_vertical = self.direction.vertical().is_some();
 
             layout::padded(
+                tree,
                 limits,
                 self.width,
                 self.height,
@@ -531,7 +525,7 @@ where
                     bottom: bottom_padding,
                     ..Padding::ZERO
                 },
-                |limits| {
+                |tree, limits| {
                     let child_limits = layout::Limits::with_flags(
                         limits.min,
                         limits.max,
@@ -542,13 +536,11 @@ where
                         ),
                     );
 
-                    self.content.as_widget_mut().layout(
-                        &mut tree.children[0],
-                        renderer,
-                        &child_limits,
-                    )
+                    self.content.layout(tree, renderer, &child_limits);
+
+                    tree.size
                 },
-            )
+            );
         };
 
         match self.direction {
@@ -567,15 +559,16 @@ where
                 let is_vertical = matches!(self.direction, Direction::Vertical(_));
 
                 let padding = width + margin * 2.0 + spacing;
-                let state = tree.state.downcast_mut::<State>();
+                let was_scrollbar_visible = tree.state.downcast_mut::<State>().is_scrollbar_visible;
 
-                let status_quo = layout(
-                    if is_vertical && state.is_scrollbar_visible {
+                layout(
+                    tree,
+                    if is_vertical && was_scrollbar_visible {
                         padding
                     } else {
                         0.0
                     },
-                    if !is_vertical && state.is_scrollbar_visible {
+                    if !is_vertical && was_scrollbar_visible {
                         padding
                     } else {
                         0.0
@@ -583,52 +576,52 @@ where
                 );
 
                 let is_scrollbar_visible = if is_vertical {
-                    status_quo.children()[0].size().height > status_quo.size().height
+                    tree.children[0].size.height > tree.size.height
                 } else {
-                    status_quo.children()[0].size().width > status_quo.size().width
+                    tree.children[0].size.width > tree.size.width
                 };
 
-                if state.is_scrollbar_visible == is_scrollbar_visible {
-                    status_quo
-                } else {
+                if was_scrollbar_visible != is_scrollbar_visible {
                     log::trace!("Scrollbar status quo has changed");
-                    state.is_scrollbar_visible = is_scrollbar_visible;
+                    tree.state.downcast_mut::<State>().is_scrollbar_visible = is_scrollbar_visible;
 
                     layout(
-                        if is_vertical && state.is_scrollbar_visible {
+                        tree,
+                        if is_vertical && is_scrollbar_visible {
                             padding
                         } else {
                             0.0
                         },
-                        if !is_vertical && state.is_scrollbar_visible {
+                        if !is_vertical && is_scrollbar_visible {
                             padding
                         } else {
                             0.0
                         },
-                    )
+                    );
                 }
             }
-            _ => layout(0.0, 0.0),
+            _ => layout(tree, 0.0, 0.0),
         }
     }
 
     fn operate(
         &mut self,
         tree: &mut Tree,
-        layout: Layout<'_>,
+        layout: Layout,
         viewport: &Rectangle,
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
+        let bounds = layout.bounds();
+        let (content_layout, content_tree) = layout.iter_mut(&mut tree.children).next().unwrap();
+        let content_bounds = content_layout.bounds();
+        let content = content_layout.size();
+
         let state = tree.state.downcast_mut::<State>();
 
         // `Animation::Auto` scroll operations resolve against this
         state.smooth_scroll = self.smooth_scroll;
 
-        let bounds = layout.bounds();
-        let content_layout = layout.children().next().unwrap();
-        let content_bounds = content_layout.bounds();
-        let content = content_layout.size();
         let translation = state.last_translation;
         let viewport = viewport.intersection(&bounds).unwrap_or_default() + translation;
 
@@ -636,13 +629,8 @@ where
         operation.container(self.id.as_ref(), content_bounds, &viewport);
 
         operation.traverse(&mut |operation| {
-            self.content.as_widget_mut().operate(
-                &mut tree.children[0],
-                content_layout,
-                &viewport,
-                renderer,
-                operation,
-            );
+            self.content
+                .operate(content_tree, content_layout, &viewport, renderer, operation);
         });
     }
 
@@ -650,23 +638,21 @@ where
         &mut self,
         tree: &mut Tree,
         event: &Event,
-        layout: Layout<'_>,
+        layout: Layout,
         cursor: mouse::Cursor,
         renderer: &Renderer,
         shell: &mut Shell<'_, Message>,
-        _viewport: &Rectangle,
+        viewport: &Rectangle,
     ) {
-        let state = tree.state.downcast_mut::<State>();
         let bounds = layout.bounds();
         let cursor_over_scrollable = cursor.position_over(bounds);
 
-        let child = layout.children().next().unwrap();
-        let content = child.size();
+        let (content_layout, content_tree) = layout.iter_mut(&mut tree.children).next().unwrap();
+        let content = content_layout.size();
 
-        let translation = state.last_translation;
-        let scrollbars = Scrollbars::new(translation, self.direction, bounds, content);
+        let state = tree.state.downcast_mut::<State>();
+        let scrollbars = Scrollbars::new(state.last_translation, self.direction, bounds, content);
         let mouse_over_scrollbar = scrollbars.is_mouse_over(cursor);
-
         let last_offsets = (state.offset_x, state.offset_y);
 
         let interact = state.interact(
@@ -686,6 +672,10 @@ where
             && let Some(on_scroll) = &self.on_scroll
         {
             on_scroll(scroll).perform(state, bounds, content, shell);
+
+            if let Event::Window(window::Event::RedrawRequested(_now)) = event {
+                state.last_translation = state.translation(self.direction, bounds.size(), content);
+            }
         }
 
         if interact.capture {
@@ -701,13 +691,16 @@ where
         }
 
         if !interact.stop {
-            if let Some(Content { cursor, viewport }) = interact.content {
+            if let Some(Content { cursor }) = interact.content {
                 let had_input_method = shell.input_method().is_enabled();
 
-                self.content.as_widget_mut().update(
-                    &mut tree.children[0],
+                let viewport =
+                    bounds.intersection(viewport).unwrap_or_default() + state.last_translation;
+
+                self.content.update(
+                    content_tree,
                     event,
-                    child,
+                    content_layout,
                     cursor,
                     renderer,
                     shell,
@@ -793,7 +786,7 @@ where
         renderer: &mut Renderer,
         theme: &Theme,
         defaults: &renderer::Style,
-        layout: Layout<'_>,
+        layout: Layout,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
@@ -804,7 +797,7 @@ where
             return;
         };
 
-        let content_layout = layout.children().next().unwrap();
+        let (content_layout, content_tree) = layout.iter(&tree.children).next().unwrap();
         let content = content_layout.size();
 
         let translation = state.last_translation;
@@ -835,8 +828,8 @@ where
                 renderer.with_translation(
                     -translation.hint(renderer.hint_factor().unwrap_or(1.0)),
                     |renderer| {
-                        self.content.as_widget().draw(
-                            &tree.children[0],
+                        self.content.draw(
+                            content_tree,
                             renderer,
                             theme,
                             defaults,
@@ -923,8 +916,8 @@ where
                 renderer.end_layer();
             }
         } else {
-            self.content.as_widget().draw(
-                &tree.children[0],
+            self.content.draw(
+                content_tree,
                 renderer,
                 theme,
                 defaults,
@@ -938,7 +931,7 @@ where
     fn mouse_interaction(
         &self,
         tree: &Tree,
-        layout: Layout<'_>,
+        layout: Layout,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         renderer: &Renderer,
@@ -955,7 +948,7 @@ where
         };
 
         let cursor_over_scrollable = cursor.position_over(bounds);
-        let content_layout = layout.children().next().unwrap();
+        let (content_layout, content_tree) = layout.iter(&tree.children).next().unwrap();
         let content = content_layout.size();
 
         let translation = state.last_translation;
@@ -969,8 +962,8 @@ where
             _ => cursor.obstruct() + translation,
         };
 
-        self.content.as_widget().mouse_interaction(
-            &tree.children[0],
+        self.content.mouse_interaction(
+            content_tree,
             content_layout,
             cursor,
             &(viewport + translation),
@@ -981,7 +974,7 @@ where
     fn overlay<'b>(
         &'b mut self,
         tree: &'b mut Tree,
-        layout: Layout<'b>,
+        layout: Layout,
         renderer: &Renderer,
         viewport: &Rectangle,
         translation: Vector,
@@ -989,15 +982,15 @@ where
     ) -> Vec<overlay::Element<'b, Message, Theme, Renderer>> {
         let state = tree.state.downcast_ref::<State>();
         let bounds = layout.bounds();
-        let content_layout = layout.children().next().unwrap();
+        let (content_layout, content_tree) = layout.iter_mut(&mut tree.children).next().unwrap();
         let content = content_layout.size();
         let viewport = viewport.intersection(&bounds).unwrap_or(*viewport);
 
         let offset = state.last_translation;
 
-        let overlay = self.content.as_widget_mut().overlay(
-            &mut tree.children[0],
-            layout.children().next().unwrap(),
+        let overlay = self.content.overlay(
+            content_tree,
+            content_layout,
             renderer,
             &(viewport + offset),
             translation - offset,
@@ -1161,20 +1154,6 @@ where
     }
 }
 
-impl<'a, Message, Theme, Renderer> From<Scrollable<'a, Message, Theme, Renderer>>
-    for Element<'a, Message, Theme, Renderer>
-where
-    Message: 'a,
-    Theme: 'a + Catalog,
-    Renderer: 'a + text::Renderer,
-{
-    fn from(
-        text_input: Scrollable<'a, Message, Theme, Renderer>,
-    ) -> Element<'a, Message, Theme, Renderer> {
-        Element::new(text_input)
-    }
-}
-
 /// The new position of the pointer of a held rail, if it moved.
 ///
 /// A moved pointer re-evaluates the autoscroll's pause and stop conditions,
@@ -1200,9 +1179,6 @@ fn rail_moved(event: &Event, cursor: mouse::Cursor, last: Point) -> Option<Point
 struct Content {
     /// The [`mouse::Cursor`] to pass to the child widget
     cursor: mouse::Cursor,
-
-    /// The viewport to pass to the child widget
-    viewport: Rectangle,
 }
 
 /// The outcome of [`State::interact`]: the [`Shell`] effects to materialize and
@@ -2702,7 +2678,7 @@ impl State {
                 interact.scroll = Some(notification);
             }
 
-            translation = self.translation(direction, bounds, content);
+            translation = self.translation(direction, bounds.size(), content);
             self.last_translation = translation;
 
             // Step the held-rail autoscroll, if any; the geometry is rebuilt
@@ -2976,14 +2952,7 @@ impl State {
                 _ => cursor.obstruct() + translation,
             };
 
-            interact.content = Some(Content {
-                cursor,
-                viewport: Rectangle {
-                    y: bounds.y + translation.y,
-                    x: bounds.x + translation.x,
-                    ..bounds
-                },
-            });
+            interact.content = Some(Content { cursor });
         }
 
         interact
@@ -3027,7 +2996,7 @@ impl State {
                     return update;
                 }
 
-                let (delta, is_lines) = match *delta {
+                let (delta, is_significant) = match *delta {
                     mouse::ScrollDelta::Lines { x, y } => {
                         let is_shift_pressed = self.keyboard_modifiers.shift();
 
@@ -3045,7 +3014,10 @@ impl State {
                             Vector::new(y, x)
                         };
 
-                        (-movement * WHEEL_PX_PER_LINE, true)
+                        (
+                            -movement * WHEEL_PX_PER_LINE,
+                            x.abs() >= 0.5 || y.abs() >= 0.5,
+                        )
                     }
                     // Pixel deltas (e.g. from high-precision touchpads) are
                     // already smooth, so scrolling them immediately avoids
@@ -3055,7 +3027,7 @@ impl State {
 
                 let delta = direction.align(delta);
 
-                if smooth_scroll && is_lines {
+                if smooth_scroll && is_significant {
                     self.scroll_smoothly(delta, bounds, content, Instant::now());
                 } else {
                     self.scroll(delta, bounds, content);
@@ -3197,7 +3169,7 @@ impl State {
 
     /// Returns the scrolling translation of the [`State`], given a [`Direction`],
     /// the bounds of the [`Scrollable`] and its contents.
-    fn translation(&self, direction: Direction, bounds: Rectangle, content: Size) -> Vector {
+    fn translation(&self, direction: Direction, bounds: Size, content: Size) -> Vector {
         Vector::new(
             if let Some(horizontal) = direction.horizontal() {
                 self.offset_x

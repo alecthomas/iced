@@ -9,13 +9,10 @@ use crate::mouse;
 use crate::renderer;
 use crate::widget;
 use crate::widget::Tree;
-use crate::{Event, Layout, Rectangle, Shell, Size, Vector};
+use crate::{Event, Layout, Rectangle, Shell, Size, Vector, Widget};
 
 /// An interactive component that can be displayed on top of other widgets.
-pub trait Overlay<Message, Theme, Renderer>
-where
-    Renderer: crate::Renderer,
-{
+pub trait Overlay<Message, Theme, Renderer> {
     /// Draws the [`Overlay`] using the associated `Renderer`.
     ///
     /// Implementors are expected to call
@@ -74,30 +71,24 @@ where
     }
 }
 
-/// Returns the overlays of the given [`Element`] children.
+/// Returns the overlays of the given [`Widget`] children.
 ///
 /// This method will generally only be used by advanced users that are
-/// implementing the [`Widget`](crate::Widget) trait.
+/// implementing the [`Widget`] trait.
 pub fn from_children<'a, Message, Theme, Renderer>(
-    children: &'a mut [crate::Element<'_, Message, Theme, Renderer>],
+    children: &'a mut [impl Widget<Message, Theme, Renderer>],
     tree: &'a mut Tree,
-    layout: Layout<'a>,
+    layout: Layout,
     renderer: &Renderer,
     viewport: &Rectangle,
     translation: Vector,
     window: Size,
-) -> Vec<Element<'a, Message, Theme, Renderer>>
-where
-    Renderer: crate::Renderer,
-{
+) -> Vec<Element<'a, Message, Theme, Renderer>> {
     children
         .iter_mut()
-        .zip(&mut tree.children)
-        .zip(layout.children())
-        .flat_map(|((child, state), layout)| {
-            child
-                .as_widget_mut()
-                .overlay(state, layout, renderer, viewport, translation, window)
+        .zip(layout.iter_mut(&mut tree.children))
+        .flat_map(|(child, (layout, state))| {
+            child.overlay(state, layout, renderer, viewport, translation, window)
         })
         .collect()
 }

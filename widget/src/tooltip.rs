@@ -5,26 +5,25 @@
 //!
 //! # Example
 //! ```no_run
-//! # mod iced { pub mod widget { pub use iced_widget::*; } }
+//! # mod iced { pub mod widget { pub use iced_widget::*; } pub use iced_widget::Renderer; pub use iced_widget::core::*; }
+//! # use iced::widget::Widget;
 //! # pub type State = ();
-//! # pub type Element<'a, Message> = iced_widget::core::Element<'a, Message, iced_widget::Theme, iced_widget::Renderer>;
 //! use iced::widget::{container, tooltip};
 //!
 //! enum Message {
 //!     // ...
 //! }
 //!
-//! fn view(_state: &State) -> Element<'_, Message> {
+//! fn view(_state: &State) -> impl Widget<Message> {
 //!     tooltip(
 //!         "Hover me to display the tooltip!",
 //!         container("This is the tooltip contents!")
 //!             .padding(10)
 //!             .style(container::rounded_box),
-//!         tooltip::Position::Bottom,
-//!     ).into()
+//!     )
+//!     .position(tooltip::Position::Bottom)
 //! }
 //! ```
-use crate::container;
 use crate::core::layout::{self, Layout};
 use crate::core::mouse;
 use crate::core::overlay;
@@ -39,61 +38,61 @@ use crate::core::{Element, Event, Length, Pixels, Point, Rectangle, Shell, Size,
 ///
 /// # Example
 /// ```no_run
-/// # mod iced { pub mod widget { pub use iced_widget::*; } }
+/// # mod iced { pub mod widget { pub use iced_widget::*; } pub use iced_widget::Renderer; pub use iced_widget::core::*; }
+/// # use iced::widget::Widget;
 /// # pub type State = ();
-/// # pub type Element<'a, Message> = iced_widget::core::Element<'a, Message, iced_widget::Theme, iced_widget::Renderer>;
 /// use iced::widget::{container, tooltip};
 ///
 /// enum Message {
 ///     // ...
 /// }
 ///
-/// fn view(_state: &State) -> Element<'_, Message> {
+/// fn view(_state: &State) -> impl Widget<Message> {
 ///     tooltip(
 ///         "Hover me to display the tooltip!",
 ///         container("This is the tooltip contents!")
 ///             .padding(10)
 ///             .style(container::rounded_box),
-///         tooltip::Position::Bottom,
-///     ).into()
+///     )
+///     .position(tooltip::Position::Bottom)
 /// }
 /// ```
-pub struct Tooltip<'a, Message, Theme = crate::Theme, Renderer = crate::Renderer>
-where
-    Theme: container::Catalog,
-    Renderer: text::Renderer,
-{
-    content: Element<'a, Message, Theme, Renderer>,
-    tooltip: Element<'a, Message, Theme, Renderer>,
+pub struct Tooltip<W, V> {
+    content: W,
+    tooltip: V,
     position: Position,
     gap: f32,
     snap_within_viewport: bool,
     delay: Duration,
-    class: Theme::Class<'a>,
 }
 
-impl<'a, Message, Theme, Renderer> Tooltip<'a, Message, Theme, Renderer>
-where
-    Theme: container::Catalog,
-    Renderer: text::Renderer,
-{
+impl<W, V> Tooltip<W, V> {
     /// Creates a new [`Tooltip`].
     ///
     /// [`Tooltip`]: struct.Tooltip.html
-    pub fn new(
-        content: impl Into<Element<'a, Message, Theme, Renderer>>,
-        tooltip: impl Into<Element<'a, Message, Theme, Renderer>>,
-        position: Position,
-    ) -> Self {
+    ///
+    /// By default, the [`Tooltip`] is positioned [`Position::Auto`], which
+    /// places it on the side of the hovered element with the most available
+    /// space.
+    pub fn new(content: W, tooltip: V) -> Self {
         Tooltip {
-            content: content.into(),
-            tooltip: tooltip.into(),
-            position,
+            content,
+            tooltip,
+            position: Position::default(),
             gap: 0.0,
             snap_within_viewport: true,
             delay: Duration::ZERO,
-            class: Theme::default(),
         }
+    }
+
+    /// Sets the [`Position`] of the [`Tooltip`].
+    ///
+    /// By default, the [`Tooltip`] is positioned [`Position::Auto`], which
+    /// places it on the side of the hovered element with the most available
+    /// space.
+    pub fn position(mut self, position: Position) -> Self {
+        self.position = position;
+        self
     }
 
     /// Sets the gap between the content and its [`Tooltip`].
@@ -115,42 +114,34 @@ where
         self.snap_within_viewport = snap;
         self
     }
-
-    /// Sets the style of the [`Tooltip`].
-    #[must_use]
-    pub fn style(mut self, style: impl Fn(&Theme) -> container::Style + 'a) -> Self
-    where
-        Theme::Class<'a>: From<container::StyleFn<'a, Theme>>,
-    {
-        self.class = (Box::new(style) as container::StyleFn<'a, Theme>).into();
-        self
-    }
-
-    /// Sets the style class of the [`Tooltip`].
-    #[cfg(feature = "advanced")]
-    #[must_use]
-    pub fn class(mut self, class: impl Into<Theme::Class<'a>>) -> Self {
-        self.class = class.into();
-        self
-    }
 }
 
-impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer>
-    for Tooltip<'_, Message, Theme, Renderer>
+impl<W, V> widget::Meta for Tooltip<W, V> {}
+
+impl<W, V, Message, Theme, Renderer> Widget<Message, Theme, Renderer> for Tooltip<W, V>
 where
-    Theme: container::Catalog,
     Renderer: text::Renderer,
+    W: Widget<Message, Theme, Renderer>,
+    V: Widget<Message, Theme, Renderer>,
 {
     fn diff(&mut self, tree: &mut widget::Tree) {
         let state = tree.state.downcast_mut::<State>();
 
-        // The tooltip's contents may have changed, so the cached node
+        // The tooltip's contents may have changed, so the cached layout
         // (if any) is no longer valid
-        if let State::Open { layout, .. } = state {
-            *layout = None;
+        if let State::Open { needs_relayout, .. } = state {
+            *needs_relayout = true;
         }
 
-        tree.diff_children(&mut [self.content.as_widget_mut(), self.tooltip.as_widget_mut()]);
+        if tree.children.len() != 2 {
+            tree.children = vec![
+                widget::Tree::new(&self.content),
+                widget::Tree::new(&self.tooltip),
+            ];
+        }
+
+        tree.children[0].diff(&mut self.content);
+        tree.children[1].diff(&mut self.tooltip);
     }
 
     fn state(&self) -> widget::tree::State {
@@ -162,25 +153,20 @@ where
     }
 
     fn size(&self) -> Size<Length> {
-        self.content.as_widget().size()
+        self.content.size()
     }
 
-    fn layout(
-        &mut self,
-        tree: &mut widget::Tree,
-        renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        self.content
-            .as_widget_mut()
-            .layout(&mut tree.children[0], renderer, limits)
+    fn layout(&mut self, tree: &mut widget::Tree, renderer: &Renderer, limits: &layout::Limits) {
+        self.content.layout(&mut tree.children[0], renderer, limits);
+
+        tree.size = tree.children[0].size;
     }
 
     fn update(
         &mut self,
         tree: &mut widget::Tree,
         event: &Event,
-        layout: Layout<'_>,
+        layout: Layout,
         cursor: mouse::Cursor,
         renderer: &Renderer,
         shell: &mut Shell<'_, Message>,
@@ -196,7 +182,7 @@ where
                     if self.delay == Duration::ZERO {
                         *state = State::Open {
                             cursor_position,
-                            layout: None,
+                            needs_relayout: true,
                         };
                         shell.invalidate_overlay();
                     } else {
@@ -214,7 +200,7 @@ where
                 (State::Hovered { .. }, Some(cursor_position)) => {
                     *state = State::Open {
                         cursor_position,
-                        layout: None,
+                        needs_relayout: true,
                     };
                     shell.invalidate_overlay();
                 }
@@ -249,7 +235,7 @@ where
             }
         }
 
-        self.content.as_widget_mut().update(
+        self.content.update(
             &mut tree.children[0],
             event,
             layout,
@@ -263,18 +249,13 @@ where
     fn mouse_interaction(
         &self,
         tree: &widget::Tree,
-        layout: Layout<'_>,
+        layout: Layout,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        self.content.as_widget().mouse_interaction(
-            &tree.children[0],
-            layout,
-            cursor,
-            viewport,
-            renderer,
-        )
+        self.content
+            .mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer)
     }
 
     fn draw(
@@ -283,11 +264,11 @@ where
         renderer: &mut Renderer,
         theme: &Theme,
         inherited_style: &renderer::Style,
-        layout: Layout<'_>,
+        layout: Layout,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        self.content.as_widget().draw(
+        self.content.draw(
             &tree.children[0],
             renderer,
             theme,
@@ -301,7 +282,7 @@ where
     fn overlay<'b>(
         &'b mut self,
         tree: &'b mut widget::Tree,
-        layout: Layout<'b>,
+        layout: Layout,
         renderer: &Renderer,
         viewport: &Rectangle,
         translation: Vector,
@@ -311,7 +292,7 @@ where
 
         let mut children = tree.children.iter_mut();
 
-        let content = self.content.as_widget_mut().overlay(
+        let content = self.content.overlay(
             children.next().unwrap(),
             layout,
             renderer,
@@ -322,12 +303,12 @@ where
 
         let tooltip_tree = children.next().unwrap();
 
-        // (Re)compute the tooltip's node if it was cleared by
-        // `Widget::diff` or `Widget::update`
-        if let State::Open { layout, .. } = state
-            && layout.is_none()
+        // (Re)compute the tooltip's layout if it was invalidated by
+        // `Widget::diff`
+        if let State::Open { needs_relayout, .. } = state
+            && *needs_relayout
         {
-            let tooltip_layout = self.tooltip.as_widget_mut().layout(
+            self.tooltip.layout(
                 tooltip_tree,
                 renderer,
                 &layout::Limits::new(
@@ -340,71 +321,32 @@ where
                 ),
             );
 
-            *layout = Some(tooltip_layout);
+            *needs_relayout = false;
         }
 
         let tooltip = if let State::Open {
-            cursor_position,
-            layout: tooltip_layout,
-        } = state
+            cursor_position, ..
+        } = &*state
         {
-            let tooltip_layout = tooltip_layout
-                .as_ref()
-                .expect("the tooltip's node was computed above");
-
-            let position = layout.position() + translation;
-            let content_bounds = layout.bounds();
-            let tooltip_size = tooltip_layout.size();
+            let content_bounds = layout.bounds() + translation;
+            let cursor_position = *cursor_position + translation;
+            let tooltip_size = tooltip_tree.size;
 
             let viewport = Rectangle::with_size(window);
 
-            let x_center = position.x + (content_bounds.width - tooltip_size.width) / 2.0;
-            let y_center = position.y + (content_bounds.height - tooltip_size.height) / 2.0;
-
-            let mut tooltip_bounds = {
-                let position = match self.position {
-                    Position::Top => {
-                        Point::new(x_center, position.y - tooltip_size.height - self.gap)
-                    }
-                    Position::Bottom => {
-                        Point::new(x_center, position.y + content_bounds.height + self.gap)
-                    }
-                    Position::Left => {
-                        Point::new(position.x - tooltip_size.width - self.gap, y_center)
-                    }
-                    Position::Right => {
-                        Point::new(position.x + content_bounds.width + self.gap, y_center)
-                    }
-                    Position::FollowCursor => {
-                        let translation = position - content_bounds.position();
-
-                        Point::new(cursor_position.x, cursor_position.y - tooltip_size.height)
-                            + translation
-                    }
-                };
-
-                Rectangle::new(position, tooltip_size)
-            };
-
-            if self.snap_within_viewport {
-                if tooltip_bounds.x < viewport.x {
-                    tooltip_bounds.x = viewport.x;
-                } else if viewport.x + viewport.width < tooltip_bounds.x + tooltip_bounds.width {
-                    tooltip_bounds.x = viewport.x + viewport.width - tooltip_bounds.width;
-                }
-
-                if tooltip_bounds.y < viewport.y {
-                    tooltip_bounds.y = viewport.y;
-                } else if viewport.y + viewport.height < tooltip_bounds.y + tooltip_bounds.height {
-                    tooltip_bounds.y = viewport.y + viewport.height - tooltip_bounds.height;
-                }
-            }
+            let tooltip_bounds = self.position.resolve(
+                content_bounds,
+                tooltip_size,
+                self.gap,
+                cursor_position,
+                viewport,
+                self.snap_within_viewport,
+            );
 
             Some(overlay::Element::new(Box::new(Overlay {
-                layout: Layout::new(tooltip_layout).move_to(tooltip_bounds.position()),
+                layout: Layout::new(tooltip_size).move_to(tooltip_bounds.position()),
                 tooltip: &mut self.tooltip,
                 tree: tooltip_tree,
-                class: &self.class,
                 window,
             })))
         } else {
@@ -417,53 +359,35 @@ where
     fn operate(
         &mut self,
         tree: &mut widget::Tree,
-        layout: Layout<'_>,
+        layout: Layout,
         viewport: &Rectangle,
         renderer: &Renderer,
         operation: &mut dyn widget::Operation,
     ) {
         operation.container(None, layout.bounds(), viewport);
         operation.traverse(&mut |operation| {
-            self.content.as_widget_mut().operate(
-                &mut tree.children[0],
-                layout,
-                viewport,
-                renderer,
-                operation,
-            );
+            self.content
+                .operate(&mut tree.children[0], layout, viewport, renderer, operation);
         });
     }
 }
 
-impl<'a, Message, Theme, Renderer> From<Tooltip<'a, Message, Theme, Renderer>>
+impl<'a, W, V, Message, Theme, Renderer> From<Tooltip<W, V>>
     for Element<'a, Message, Theme, Renderer>
 where
     Message: 'a,
-    Theme: container::Catalog + 'a,
+    Theme: 'a,
     Renderer: text::Renderer + 'a,
+    W: Widget<Message, Theme, Renderer> + 'a,
+    V: Widget<Message, Theme, Renderer> + 'a,
 {
-    fn from(
-        tooltip: Tooltip<'a, Message, Theme, Renderer>,
-    ) -> Element<'a, Message, Theme, Renderer> {
-        Element::new(tooltip)
+    fn from(tooltip: Tooltip<W, V>) -> Element<'a, Message, Theme, Renderer> {
+        tooltip._boxed()
     }
 }
 
-/// The position of the tooltip. Defaults to following the cursor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Position {
-    /// The tooltip will appear on the top of the widget.
-    #[default]
-    Top,
-    /// The tooltip will appear on the bottom of the widget.
-    Bottom,
-    /// The tooltip will appear on the left of the widget.
-    Left,
-    /// The tooltip will appear on the right of the widget.
-    Right,
-    /// The tooltip will follow the cursor.
-    FollowCursor,
-}
+/// The position of the tooltip.
+pub use crate::overlay::Position;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 enum State {
@@ -474,40 +398,48 @@ enum State {
     },
     Open {
         cursor_position: Point,
-        layout: Option<layout::Node>,
+        needs_relayout: bool,
     },
 }
 
-struct Overlay<'a, 'b, Message, Theme, Renderer>
-where
-    Theme: container::Catalog,
-    Renderer: text::Renderer,
-{
-    layout: Layout<'b>,
-    tooltip: &'b mut Element<'a, Message, Theme, Renderer>,
+struct Overlay<'b, V> {
+    layout: Layout,
+    tooltip: &'b mut V,
     tree: &'b mut widget::Tree,
-    class: &'b Theme::Class<'a>,
     window: Size,
 }
 
-impl<Message, Theme, Renderer> overlay::Overlay<Message, Theme, Renderer>
-    for Overlay<'_, '_, Message, Theme, Renderer>
+impl<V, Message, Theme, Renderer> overlay::Overlay<Message, Theme, Renderer> for Overlay<'_, V>
 where
-    Theme: container::Catalog,
     Renderer: text::Renderer,
+    V: Widget<Message, Theme, Renderer>,
 {
-    fn operate(&mut self, renderer: &Renderer, operation: &mut dyn widget::Operation) {
-        operation.container(None, self.layout.bounds(), &self.layout.bounds());
+    fn update(
+        &mut self,
+        event: &Event,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        shell: &mut Shell<'_, Message>,
+    ) {
+        self.tooltip.update(
+            self.tree,
+            event,
+            self.layout,
+            cursor,
+            renderer,
+            shell,
+            &Rectangle::with_size(self.window),
+        );
+    }
 
-        operation.traverse(&mut |operation| {
-            self.tooltip.as_widget_mut().operate(
-                self.tree,
-                self.layout,
-                &Rectangle::with_size(self.window),
-                renderer,
-                operation,
-            );
-        });
+    fn mouse_interaction(&self, cursor: mouse::Cursor, renderer: &Renderer) -> mouse::Interaction {
+        self.tooltip.mouse_interaction(
+            self.tree,
+            self.layout,
+            cursor,
+            &Rectangle::with_size(self.window),
+            renderer,
+        )
     }
 
     fn draw(
@@ -517,26 +449,45 @@ where
         inherited_style: &renderer::Style,
         cursor_position: mouse::Cursor,
     ) {
+        // The tooltip content is drawn directly; users are responsible for
+        // styling it.
         let viewport = Rectangle::with_size(self.window);
-        let bounds = self.layout.bounds();
-        let style = theme.style(self.class);
 
         renderer.with_layer(viewport, |renderer| {
-            container::draw_background(renderer, &style, bounds);
-
-            let defaults = renderer::Style {
-                text_color: style.text_color.unwrap_or(inherited_style.text_color),
-            };
-
-            self.tooltip.as_widget().draw(
+            self.tooltip.draw(
                 self.tree,
                 renderer,
                 theme,
-                &defaults,
+                inherited_style,
                 self.layout,
                 cursor_position,
                 &viewport,
             );
         });
+    }
+
+    fn operate(&mut self, renderer: &Renderer, operation: &mut dyn widget::Operation) {
+        let viewport = Rectangle::with_size(self.window);
+
+        operation.container(None, self.layout.bounds(), &viewport);
+
+        operation.traverse(&mut |operation| {
+            self.tooltip
+                .operate(self.tree, self.layout, &viewport, renderer, operation);
+        });
+    }
+
+    fn overlay<'c>(
+        &'c mut self,
+        renderer: &Renderer,
+    ) -> Vec<overlay::Element<'c, Message, Theme, Renderer>> {
+        self.tooltip.overlay(
+            self.tree,
+            self.layout,
+            renderer,
+            &Rectangle::with_size(self.window),
+            Vector::ZERO,
+            self.window,
+        )
     }
 }

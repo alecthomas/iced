@@ -6,7 +6,7 @@ use iced_runtime::core::renderer;
 use iced_runtime::core::shell;
 use iced_runtime::core::widget;
 use iced_runtime::core::window;
-use iced_runtime::core::{Element, Event, Length, Rectangle, Shell, Size};
+use iced_runtime::core::{Event, Length, Rectangle, Shell, Size, Widget};
 use iced_runtime::user_interface::{Cache, UserInterface};
 
 type Renderer = ();
@@ -15,18 +15,13 @@ struct Root {
     overlay_visible: bool,
 }
 
-impl widget::Widget<(), core::Theme, Renderer> for Root {
+impl Widget<(), core::Theme, Renderer> for Root {
     fn size(&self) -> Size<Length> {
         Size::new(Length::Shrink, Length::Shrink)
     }
 
-    fn layout(
-        &mut self,
-        _tree: &mut widget::Tree,
-        _renderer: &Renderer,
-        _limits: &layout::Limits,
-    ) -> layout::Node {
-        layout::Node::new(Size::ZERO)
+    fn layout(&mut self, tree: &mut widget::Tree, _renderer: &Renderer, _limits: &layout::Limits) {
+        tree.size = Size::ZERO;
     }
 
     fn draw(
@@ -35,7 +30,7 @@ impl widget::Widget<(), core::Theme, Renderer> for Root {
         _renderer: &mut Renderer,
         _theme: &core::Theme,
         _style: &renderer::Style,
-        _layout: layout::Layout<'_>,
+        _layout: layout::Layout,
         _cursor: core::mouse::Cursor,
         _viewport: &Rectangle,
     ) {
@@ -45,7 +40,7 @@ impl widget::Widget<(), core::Theme, Renderer> for Root {
         &mut self,
         _tree: &mut widget::Tree,
         event: &Event,
-        _layout: layout::Layout<'_>,
+        _layout: layout::Layout,
         _cursor: core::mouse::Cursor,
         _renderer: &Renderer,
         shell: &mut Shell<'_, ()>,
@@ -59,7 +54,7 @@ impl widget::Widget<(), core::Theme, Renderer> for Root {
     fn overlay<'a>(
         &'a mut self,
         _tree: &'a mut widget::Tree,
-        _layout: layout::Layout<'a>,
+        _layout: layout::Layout,
         _renderer: &Renderer,
         _viewport: &Rectangle,
         _translation: core::Vector,
@@ -74,6 +69,8 @@ impl widget::Widget<(), core::Theme, Renderer> for Root {
         }
     }
 }
+
+impl widget::Meta for Root {}
 
 struct HidingOverlay<'a> {
     overlay_visible: &'a mut bool,
@@ -108,9 +105,9 @@ fn events_after_an_overlay_disappears_reach_the_base_widget() {
     let mut renderer = ();
 
     let mut user_interface = UserInterface::build(
-        Element::new(Root {
+        Root {
             overlay_visible: true,
-        }),
+        },
         window::Settings::default().size,
         Cache::default(),
         &mut renderer,
@@ -152,13 +149,8 @@ impl widget::Widget<OverlayMessage, core::Theme, Renderer> for MultiOverlayRoot 
         Size::new(Length::Fill, Length::Fill)
     }
 
-    fn layout(
-        &mut self,
-        _tree: &mut widget::Tree,
-        _renderer: &Renderer,
-        _limits: &layout::Limits,
-    ) -> layout::Node {
-        layout::Node::new(Size::new(100.0, 100.0))
+    fn layout(&mut self, tree: &mut widget::Tree, _renderer: &Renderer, _limits: &layout::Limits) {
+        tree.size = Size::new(100.0, 100.0);
     }
 
     fn draw(
@@ -167,7 +159,7 @@ impl widget::Widget<OverlayMessage, core::Theme, Renderer> for MultiOverlayRoot 
         _renderer: &mut Renderer,
         _theme: &core::Theme,
         _style: &renderer::Style,
-        _layout: layout::Layout<'_>,
+        _layout: layout::Layout,
         _cursor: core::mouse::Cursor,
         _viewport: &Rectangle,
     ) {
@@ -177,7 +169,7 @@ impl widget::Widget<OverlayMessage, core::Theme, Renderer> for MultiOverlayRoot 
         &mut self,
         _tree: &mut widget::Tree,
         _event: &Event,
-        _layout: layout::Layout<'_>,
+        _layout: layout::Layout,
         _cursor: core::mouse::Cursor,
         _renderer: &Renderer,
         _shell: &mut Shell<'_, OverlayMessage>,
@@ -188,7 +180,7 @@ impl widget::Widget<OverlayMessage, core::Theme, Renderer> for MultiOverlayRoot 
     fn overlay<'a>(
         &'a mut self,
         _tree: &'a mut widget::Tree,
-        _layout: layout::Layout<'a>,
+        _layout: layout::Layout,
         _renderer: &Renderer,
         _viewport: &Rectangle,
         _translation: core::Vector,
@@ -200,6 +192,8 @@ impl widget::Widget<OverlayMessage, core::Theme, Renderer> for MultiOverlayRoot 
         ]
     }
 }
+
+impl widget::Meta for MultiOverlayRoot {}
 
 /// The topmost overlay, covering `(60..80, 0..20)`.
 struct TopOverlay;
@@ -321,7 +315,7 @@ fn multiple_overlays_are_handled_by_index_order_and_nested_overlays_capture_even
     let mut renderer = ();
 
     let mut user_interface = UserInterface::build(
-        Element::new(MultiOverlayRoot),
+        MultiOverlayRoot,
         Size::new(100.0, 100.0),
         Cache::default(),
         &mut renderer,
