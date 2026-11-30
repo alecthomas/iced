@@ -923,10 +923,13 @@ impl Span {
 
                 span(text.clone())
                     .color_maybe(format.color)
-                    .font_maybe(format.style.map(|style| Font {
-                        style,
-                        ..settings.code_block_font
-                    }))
+                    .font_maybe(
+                        (format.style.is_some() || format.weight.is_some()).then(|| Font {
+                            style: format.style.unwrap_or(settings.code_block_font.style),
+                            weight: format.weight.unwrap_or(settings.code_block_font.weight),
+                            ..settings.code_block_font
+                        }),
+                    )
             }
         }
     }
