@@ -145,6 +145,7 @@ overflow-checks = false
 strip = "debuginfo"
 
 [workspace]
+exclude = ["vendor/winit"]
 members = [
     "beacon",
     "core",
@@ -246,7 +247,8 @@ wasmtimer = "0.4.2"
 web-sys = "0.3.104"
 web-time = "1.1"
 wgpu = { version = "30", default-features = false, features = ["std", "wgsl"] }
-winit = { git = "https://github.com/iced-rs/winit.git", rev = "48116469f15d3bc52b5e56bb516694be8882870d", default-features = false, features = ["rwh_06"] }
+# iced-rs/winit 48116469f15d3bc52b5e56bb516694be8882870d with the macOS backport of rust-windowing/winit#4639.
+winit = { path = "vendor/winit", default-features = false, features = ["rwh_06"] }
 
 [patch."https://github.com/hecrj/cosmic-text.git"]
 cosmic-text = { git = "https://github.com/alecthomas/cosmic-text.git", rev = "d7f9014d4a6aed30abe03bdfab2c082d65f31a5c" }
